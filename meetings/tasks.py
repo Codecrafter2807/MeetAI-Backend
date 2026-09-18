@@ -30,7 +30,10 @@ def send_email_task(subject, message, recipient_list):
         )
     except Exception as e:
         logger.error(f"Failed to send background email to {recipient_list}: {e}")
-def process_meeting(self, meeting_id):
+
+
+@shared_task
+def process_meeting(meeting_id):
     """
     Celery task to process meeting: transcribe, diarize, align, summarize.
     Runs asynchronously in background.
