@@ -23,6 +23,7 @@ class AudioUploadSerializer(serializers.Serializer):
         ext = os.path.splitext(getattr(value, "name", "") or "")[1].lower()
         if ct in ("", "application/octet-stream") and ext in (
             ".mp3",
+            ".mpeg",
             ".wav",
             ".m4a",
             ".webm",
