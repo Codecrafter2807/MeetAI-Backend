@@ -42,7 +42,7 @@ def run_meeting_pipeline(meeting_id: int) -> None:
         else:
             meeting.status = "failed"
 
-        diarization_result = diarize_audio(path) or []
+        diarization_result = diarize_audio(path, result) or []
         whisper_result = whisper_raw_segments or []
 
         if whisper_result:

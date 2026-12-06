@@ -9,8 +9,6 @@ from .whisper_service import transcribe_audio
 from .diarization_service import diarize_audio
 from .alignment import normalize_whisper_segments
 from .alignment_service import align_speakers
-from django.core.cache import cache
-
 from django.core.mail import send_mail
 
 logger = logging.getLogger(__name__)
@@ -76,11 +74,6 @@ def process_meeting(meeting_id):
             meeting.save()
             return
             
-        # Cache the diarization result for Step 2
-        if "diarization" in result:
-            cache_key = f"diarization_{audio_path.replace(' ', '_')}"
-            cache.set(cache_key, result["diarization"], timeout=300)
-
         whisper_raw_segments = result.get("segments") or []
         Transcript.objects.update_or_create(
             meeting=meeting,
@@ -107,7 +100,7 @@ def process_meeting(meeting_id):
         # 2. Diarization
         logger.info(f"Running Diarization for meeting {meeting_id}")
         from .diarization_service import diarize_audio
-        diarization_result = diarize_audio(audio_path) or []
+        diarization_result = diarize_audio(audio_path, result) or []
 
         # 3. Alignment
         logger.info(f"Aligning speakers for meeting {meeting_id}")
@@ -495,7 +488,7 @@ def process_live_meeting_nlp(live_meeting_id):
                     except Exception as e:
                         logger.error(f"Failed to create transcription notification for live meeting {live_meeting_id}: {e}")
 
-                diarization_result = diarize_audio(audio_path) or []
+                diarization_result = diarize_audio(audio_path, whisper_result) or []
                 if diarization_result:
                     # Notification: Diarization Completed
                     try:
