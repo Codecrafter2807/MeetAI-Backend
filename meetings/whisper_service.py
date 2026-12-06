@@ -1,10 +1,7 @@
 import logging
 import os
 from typing import BinaryIO
-from django.conf import settings
 from deepgram import DeepgramClient, PrerecordedOptions, FileSource
-
-from .transcript_cleanup import collapse_consecutive_duplicate_segments, segments_to_full_text
 
 logger = logging.getLogger(__name__)
 
@@ -74,11 +71,11 @@ def transcribe_audio(audio_source: str | BinaryIO):
         }
 
         options = PrerecordedOptions(
-            model="nova-2",
+            model="nova-3",
             smart_format=True,
             utterances=True,
             diarize=True,  # We get speaker info for free here
-            language="hi", # Default to Hindi/English mixed (Nova-2 is great at this)
+            language="multi",
             punctuate=True,
         )
 

@@ -63,11 +63,22 @@ class TranscribeAudioTests(TestCase):
         )
         transcribe_file.return_value = response
 
-        with patch.dict(os.environ, {"DEEPGRAM_API_KEY": "test-key"}):
+        with (
+            patch.dict(os.environ, {"DEEPGRAM_API_KEY": "test-key"}),
+            patch("meetings.whisper_service.PrerecordedOptions") as options_factory,
+        ):
             result = transcribe_audio(BytesIO(b"audio bytes"))
 
         self.assertEqual(result["text"], "Meeting transcript")
         self.assertEqual(transcribe_file.call_args.args[0]["buffer"], b"audio bytes")
+        options_factory.assert_called_once_with(
+            model="nova-3",
+            smart_format=True,
+            utterances=True,
+            diarize=True,
+            language="multi",
+            punctuate=True,
+        )
 
     @patch("meetings.whisper_service.DeepgramClient")
     def test_preserves_speaker_changes_inside_one_utterance(self, deepgram_client):
