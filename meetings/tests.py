@@ -68,3 +68,50 @@ class TranscribeAudioTests(TestCase):
 
         self.assertEqual(result["text"], "Meeting transcript")
         self.assertEqual(transcribe_file.call_args.args[0]["buffer"], b"audio bytes")
+
+    @patch("meetings.whisper_service.DeepgramClient")
+    def test_preserves_speaker_changes_inside_one_utterance(self, deepgram_client):
+        words = [
+            SimpleNamespace(
+                start=0.0, end=0.4, word="Hello", punctuated_word="Hello", speaker=0
+            ),
+            SimpleNamespace(
+                start=0.5, end=1.0, word="Hi", punctuated_word="Hi.", speaker=1
+            ),
+        ]
+        response = SimpleNamespace(
+            results=SimpleNamespace(
+                channels=[
+                    SimpleNamespace(
+                        alternatives=[
+                            SimpleNamespace(
+                                transcript="Hello Hi.",
+                                words=words,
+                            )
+                        ]
+                    )
+                ],
+                utterances=[
+                    SimpleNamespace(
+                        start=0.0,
+                        end=1.0,
+                        transcript="Hello Hi.",
+                        speaker=0,
+                    )
+                ],
+            )
+        )
+        transcribe_file = (
+            deepgram_client.return_value.listen.prerecorded.v.return_value.transcribe_file
+        )
+        transcribe_file.return_value = response
+
+        with patch.dict(os.environ, {"DEEPGRAM_API_KEY": "test-key"}):
+            result = transcribe_audio(BytesIO(b"audio bytes"))
+
+        aligned = align_speakers(result["segments"], result["diarization"])
+
+        self.assertEqual(
+            [segment["speaker"] for segment in aligned],
+            ["Speaker 1", "Speaker 2"],
+        )
