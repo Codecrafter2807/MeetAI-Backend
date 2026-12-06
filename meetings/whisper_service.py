@@ -1,5 +1,6 @@
 import logging
 import os
+from typing import BinaryIO
 from django.conf import settings
 from deepgram import DeepgramClient, PrerecordedOptions, FileSource
 
@@ -7,7 +8,7 @@ from .transcript_cleanup import collapse_consecutive_duplicate_segments, segment
 
 logger = logging.getLogger(__name__)
 
-def transcribe_audio(file_path: str):
+def transcribe_audio(audio_source: str | BinaryIO):
     """
     Transcribe audio using Deepgram API (High speed, High accuracy, Multi-language).
     """
@@ -19,8 +20,13 @@ def transcribe_audio(file_path: str):
 
         deepgram = DeepgramClient(api_key)
 
-        with open(file_path, "rb") as file:
-            buffer_data = file.read()
+        if hasattr(audio_source, "read"):
+            buffer_data = audio_source.read()
+            source_name = getattr(audio_source, "name", "audio stream")
+        else:
+            source_name = audio_source
+            with open(audio_source, "rb") as file:
+                buffer_data = file.read()
 
         payload: FileSource = {
             "buffer": buffer_data,
@@ -35,7 +41,7 @@ def transcribe_audio(file_path: str):
             punctuate=True,
         )
 
-        logger.info(f"Sending audio to Deepgram for transcription: {file_path}")
+        logger.info("Sending audio to Deepgram for transcription: %s", source_name)
         response = deepgram.listen.prerecorded.v("1").transcribe_file(payload, options)
 
         # Parse Deepgram response to match the existing Whisper format

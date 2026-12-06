@@ -9,6 +9,7 @@ from .whisper_service import transcribe_audio
 from .diarization_service import diarize_audio
 from .alignment import normalize_whisper_segments
 from .alignment_service import align_speakers
+from django.core.cache import cache
 from django.core.mail import send_mail
 
 logger = logging.getLogger(__name__)
@@ -30,8 +31,8 @@ def send_email_task(subject, message, recipient_list):
         logger.error(f"Failed to send background email to {recipient_list}: {e}")
 
 
-@shared_task
-def process_meeting(meeting_id):
+@shared_task(bind=True)
+def process_meeting(self, meeting_id):
     """
     Celery task to process meeting: transcribe, diarize, align, summarize.
     Runs asynchronously in background.
@@ -57,7 +58,7 @@ def process_meeting(meeting_id):
         except Exception as e:
             logger.error(f"Failed to create start notification for meeting {meeting_id}: {e}")
         
-        audio_path = meeting.audio.file.path
+        audio_name = meeting.audio.file.name
 
         # Clear existing data (safe for retries)
         SpeakerSegment.objects.filter(meeting=meeting).delete()
@@ -66,7 +67,8 @@ def process_meeting(meeting_id):
 
         # 1. Whisper Transcription
         logger.info(f"Running Whisper for meeting {meeting_id}")
-        result = transcribe_audio(audio_path)
+        with meeting.audio.file.open("rb") as audio_file:
+            result = transcribe_audio(audio_file)
 
         if not result:
             logger.error(f"Whisper failed for meeting {meeting_id}")
@@ -100,7 +102,7 @@ def process_meeting(meeting_id):
         # 2. Diarization
         logger.info(f"Running Diarization for meeting {meeting_id}")
         from .diarization_service import diarize_audio
-        diarization_result = diarize_audio(audio_path, result) or []
+        diarization_result = diarize_audio(audio_name, result) or []
 
         # 3. Alignment
         logger.info(f"Aligning speakers for meeting {meeting_id}")
@@ -425,6 +427,7 @@ def process_live_meeting_nlp(live_meeting_id):
             return
             
         # 0. CONCATENATION STEP (moved from EndLiveMeetingView to ensure completeness)
+        local_audio_path = None
         chunk_dir = os.path.join(settings.MEDIA_ROOT, 'live_audio', 'chunks', str(live_meeting_id))
         if os.path.exists(chunk_dir):
             chunk_files = []
@@ -451,6 +454,7 @@ def process_live_meeting_nlp(live_meeting_id):
                     from django.core.files import File
                     with open(output_path, 'rb') as f:
                         live_meeting.audio_file.save(f'live_meeting_{live_meeting_id}.mp3', File(f))
+                    local_audio_path = output_path
                     logger.info(f"Concatenated {len(chunk_files)} audio chunks before NLP for meeting {live_meeting_id}")
                     
                     # Cleanup
@@ -464,50 +468,53 @@ def process_live_meeting_nlp(live_meeting_id):
         logger.info(f"Running diarization and Whisper transcription for live meeting {live_meeting_id}")
         diarization_result = []
         whisper_segments = []
-        audio_path = None
-        if live_meeting.audio_file and live_meeting.audio_file.path:
-            audio_path = live_meeting.audio_file.path
-            if os.path.exists(audio_path):
+        if live_meeting.audio_file:
+            if local_audio_path and os.path.exists(local_audio_path):
                 # Use final concatenated audio to get accurate speaker segments.
-                whisper_result = transcribe_audio(audio_path)
-                if whisper_result:
-                    transcript_text = whisper_result.get("text", "").strip() or transcript_text
-                    whisper_segments = normalize_whisper_segments(whisper_result.get("segments") or [])
-                    
-                    # Notification: Transcription Completed
-                    try:
-                        from .notification_views import create_notification
-                        if live_meeting.created_by:
-                            create_notification(
-                                user=live_meeting.created_by,
-                                title="Transcription Completed",
-                                description=f"Transcription for your live meeting '{live_meeting.title}' is finished.",
-                                n_type="system",
-                                send_email=False
-                            )
-                    except Exception as e:
-                        logger.error(f"Failed to create transcription notification for live meeting {live_meeting_id}: {e}")
-
-                diarization_result = diarize_audio(audio_path, whisper_result) or []
-                if diarization_result:
-                    # Notification: Diarization Completed
-                    try:
-                        from .notification_views import create_notification
-                        if live_meeting.created_by:
-                            create_notification(
-                                user=live_meeting.created_by,
-                                title="Diarization Completed",
-                                description=f"Speaker identification for your live meeting '{live_meeting.title}' is finished.",
-                                n_type="system",
-                                send_email=False
-                            )
-                    except Exception as e:
-                        logger.error(f"Failed to create diarization notification for live meeting {live_meeting_id}: {e}")
+                whisper_result = transcribe_audio(local_audio_path)
             else:
-                logger.warning(
-                    "Live meeting audio file missing for diarization: %s",
-                    audio_path,
-                )
+                with live_meeting.audio_file.open("rb") as audio_file:
+                    whisper_result = transcribe_audio(audio_file)
+
+            if whisper_result:
+                transcript_text = whisper_result.get("text", "").strip() or transcript_text
+                whisper_segments = normalize_whisper_segments(whisper_result.get("segments") or [])
+
+                # Notification: Transcription Completed
+                try:
+                    from .notification_views import create_notification
+                    if live_meeting.created_by:
+                        create_notification(
+                            user=live_meeting.created_by,
+                            title="Transcription Completed",
+                            description=f"Transcription for your live meeting '{live_meeting.title}' is finished.",
+                            n_type="system",
+                            send_email=False
+                        )
+                except Exception as e:
+                    logger.error(f"Failed to create transcription notification for live meeting {live_meeting_id}: {e}")
+
+            diarization_source = local_audio_path or live_meeting.audio_file.name
+            diarization_result = diarize_audio(diarization_source, whisper_result) or []
+            if diarization_result:
+                # Notification: Diarization Completed
+                try:
+                    from .notification_views import create_notification
+                    if live_meeting.created_by:
+                        create_notification(
+                            user=live_meeting.created_by,
+                            title="Diarization Completed",
+                            description=f"Speaker identification for your live meeting '{live_meeting.title}' is finished.",
+                            n_type="system",
+                            send_email=False
+                        )
+                except Exception as e:
+                    logger.error(f"Failed to create diarization notification for live meeting {live_meeting_id}: {e}")
+        elif local_audio_path:
+            logger.warning(
+                "Live meeting audio file missing from storage for diarization: %s",
+                local_audio_path,
+            )
 
         if not whisper_segments and transcripts:
             whisper_segments = [

@@ -16,14 +16,15 @@ def run_meeting_pipeline(meeting_id: int) -> None:
     Clears existing speaker segments first (safe for Celery retries).
     """
     meeting = Meeting.objects.select_related("audio").get(pk=meeting_id)
-    path = meeting.audio.file.path
+    audio_name = meeting.audio.file.name
 
     SpeakerSegment.objects.filter(meeting=meeting).delete()
     ActionItem.objects.filter(meeting=meeting).delete()
     Summary.objects.filter(meeting=meeting).delete()
 
     try:
-        result = transcribe_audio(path)
+        with meeting.audio.file.open("rb") as audio_file:
+            result = transcribe_audio(audio_file)
 
         from .diarization_service import diarize_audio
 
@@ -42,7 +43,7 @@ def run_meeting_pipeline(meeting_id: int) -> None:
         else:
             meeting.status = "failed"
 
-        diarization_result = diarize_audio(path, result) or []
+        diarization_result = diarize_audio(audio_name, result) or []
         whisper_result = whisper_raw_segments or []
 
         if whisper_result:

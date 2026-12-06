@@ -1,10 +1,15 @@
+import os
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import patch
+
 from django.test import TestCase
 from django.core.files.uploadedfile import SimpleUploadedFile
-from unittest.mock import patch
 
 from .serializers import AudioUploadSerializer
 from .diarization_service import diarize_audio
 from .alignment_service import align_speakers
+from .whisper_service import transcribe_audio
 
 
 class AudioUploadSerializerTests(TestCase):
@@ -38,3 +43,28 @@ class DiarizationServiceTests(TestCase):
             ["Speaker 1", "Speaker 2"],
         )
         cache_get.assert_not_called()
+
+
+class TranscribeAudioTests(TestCase):
+    @patch("meetings.whisper_service.DeepgramClient")
+    def test_transcribes_file_like_audio_from_remote_storage(self, deepgram_client):
+        response = SimpleNamespace(
+            results=SimpleNamespace(
+                channels=[
+                    SimpleNamespace(
+                        alternatives=[SimpleNamespace(transcript="Meeting transcript")]
+                    )
+                ],
+                utterances=[],
+            )
+        )
+        transcribe_file = (
+            deepgram_client.return_value.listen.prerecorded.v.return_value.transcribe_file
+        )
+        transcribe_file.return_value = response
+
+        with patch.dict(os.environ, {"DEEPGRAM_API_KEY": "test-key"}):
+            result = transcribe_audio(BytesIO(b"audio bytes"))
+
+        self.assertEqual(result["text"], "Meeting transcript")
+        self.assertEqual(transcribe_file.call_args.args[0]["buffer"], b"audio bytes")
